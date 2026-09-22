@@ -963,17 +963,6 @@ class HenxDownloaderApp(App):
         quality_wrap.add_widget(self.quality_spinner)
         opt_row.add_widget(quality_wrap)
 
-        audio_wrap = BoxLayout(orientation='vertical', spacing=dp(2), size_hint_x=0.55)
-        audio_wrap.add_widget(Label(text="Audio only (MP3)", font_size='10sp', color=TEXT_MUTED,
-                                     size_hint_y=None, height=dp(14), halign='left'))
-        audio_row = BoxLayout(size_hint_y=None, height=dp(36))
-        self.audio_toggle = ToggleSwitch()
-        audio_center = BoxLayout()
-        audio_center.add_widget(self.audio_toggle)
-        audio_row.add_widget(audio_center)
-        audio_wrap.add_widget(audio_row)
-        opt_row.add_widget(audio_wrap)
-
         options_card.add_widget(opt_row)
         root.add_widget(options_card)
 
@@ -1668,33 +1657,32 @@ class HenxDownloaderApp(App):
             self.executor.submit(self.download_worker, i, url)
 
     def build_ydl_opts(self, task_id):
-        audio_only = self.audio_toggle.active
+        # Audio-only extraction is gone: it needed the FFmpegExtractAudio
+        # postprocessor, which needs an actual ffmpeg binary — nothing in
+        # this build ever bundled one, so every "Audio only" download was
+        # silently failing (FFmpegExtractAudio would raise, the whole
+        # task would get caught by the broad except in download_worker
+        # and reported as "Link failed"). Bundling ffmpeg for Android is
+        # a real, heavy undertaking (a compiled NDK build, tens of MB) —
+        # not something to half-do, so it's removed instead until/unless
+        # that's worth taking on properly. Every download is video now,
+        # in a single pre-merged format, which is also why video-only
+        # downloads never needed ffmpeg in the first place.
         quality = self.quality_spinner.text
-        self.task_kind[task_id] = 'audio' if audio_only else 'video'
+        self.task_kind[task_id] = 'video'
 
-        if audio_only:
-            fmt = 'bestaudio/best'
-            postprocessors = [{
-                'key': 'FFmpegExtractAudio',
-                'preferredcodec': 'mp3',
-                'preferredquality': '192',
-            }]
+        if quality == 'Best':
+            fmt = 'best'
         else:
-            postprocessors = []
-            if quality == 'Best':
-                fmt = 'best'
-            else:
-                height = quality.replace('p', '')
-                fmt = f'best[height<={height}]/best'
+            height = quality.replace('p', '')
+            fmt = f'best[height<={height}]/best'
 
         return {
             'format': fmt,
             'outtmpl': os.path.join(self.download_dir, '%(title)s.%(ext)s'),
             'quiet': True,
             'no_warnings': True,
-            'postprocessors': postprocessors,
             'progress_hooks': [lambda d, tid=task_id: self.progress_hook(tid, d)],
-            'postprocessor_hooks': [lambda d, tid=task_id: self.postprocessor_hook(tid, d)],
         }
 
     def progress_hook(self, task_id, d):
@@ -1706,22 +1694,13 @@ class HenxDownloaderApp(App):
                 pct = 0
             Clock.schedule_once(lambda dt: self._update_progress(task_id, pct))
         elif d.get('status') == 'finished':
-            # Baseline final path. For a plain video download (no
-            # postprocessing) this is already the real output file. For
-            # audio-extract mode it's overwritten below once the mp3
-            # conversion actually finishes, since this fires *before*
-            # that conversion — using it as-is would point at the
-            # pre-conversion temp file.
+            # No postprocessing happens anymore (audio-extraction, the
+            # only thing that used to run one, is gone) so this is
+            # always the real, final output path.
             filepath = d.get('filename')
             if filepath:
                 self.task_filepath[task_id] = filepath
             Clock.schedule_once(lambda dt: self._update_progress(task_id, 100))
-
-    def postprocessor_hook(self, task_id, d):
-        if d.get('status') == 'finished':
-            filepath = (d.get('info_dict') or {}).get('filepath')
-            if filepath:
-                self.task_filepath[task_id] = filepath
 
     def _update_progress(self, task_id, pct):
         row = self.task_rows.get(task_id)
@@ -1745,22 +1724,45 @@ class HenxDownloaderApp(App):
         """Tells Android's MediaStore to index the new file right away.
         Without this, a file written straight to storage doesn't show up
         in Gallery/Files apps until the next periodic system media scan
-        — which can take a long time (this is the "I have to go into my
-        gallery, and it takes a while" behavior). scanFile() itself just
-        registers the file and returns immediately — the actual indexing
-        happens on Android's own background service — so this is safe to
-        call from the UI thread (it's invoked from _finish_row). Wrapped
-        so a failure here never affects the download itself, which has
-        already finished successfully by this point."""
+        — which can take a long time (this is the "takes a while to
+        appear" behavior).
+
+        Two independent mechanisms are fired, not one: MediaScannerConnection
+        is the documented modern API, but its array-typed parameters go
+        through jnius's automatic Java-array conversion, which is exactly
+        the kind of thing that can silently no-op on some device/jnius
+        combinations without raising anything Python can see — plausibly
+        why this kept "not working." The ACTION_MEDIA_SCANNER_SCAN_FILE
+        broadcast is the older mechanism it's meant to replace, but it's
+        simpler (a single Uri, no arrays) and still honored by the AOSP
+        media provider and most OEM skins, so it's kept as a second,
+        differently-implemented path to the same result. Each is wrapped
+        on its own, so either can fail without blocking the other — and
+        neither can affect the download itself, which has already
+        finished successfully by this point."""
         from kivy.utils import platform
         if platform != 'android' or not filepath or not os.path.exists(filepath):
             return
+
         try:
             from jnius import autoclass
             PythonActivity = autoclass('org.kivy.android.PythonActivity')
             MediaScannerConnection = autoclass('android.media.MediaScannerConnection')
             context = PythonActivity.mActivity
             MediaScannerConnection.scanFile(context, [filepath], None, None)
+        except Exception:
+            pass
+
+        try:
+            from jnius import autoclass
+            PythonActivity = autoclass('org.kivy.android.PythonActivity')
+            Intent = autoclass('android.content.Intent')
+            Uri = autoclass('android.net.Uri')
+            JFile = autoclass('java.io.File')
+            context = PythonActivity.mActivity
+            intent = Intent(Intent.ACTION_MEDIA_SCANNER_SCAN_FILE)
+            intent.setData(Uri.fromFile(JFile(filepath)))
+            context.sendBroadcast(intent)
         except Exception:
             pass
 

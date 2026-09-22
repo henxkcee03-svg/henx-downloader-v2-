@@ -39,7 +39,14 @@ version = 1.0
 # (and the kivmob-specific lines below) gets you back to a known-working
 # build while you debug ads separately — nothing else in the app depends
 # on it (see the ADS_AVAILABLE guard in main.py).
-requirements = hostpython3==3.11.8,python3==3.11.8,kivy==2.3.0,plyer,yt-dlp,certifi,chardet,idna,urllib3,requests,https://github.com/MichaelStott/KivMob/archive/refs/heads/master.zip
+# For app size: requests/chardet/idna/urllib3 were listed here but
+# main.py never actually imports requests — yt-dlp talks to the network
+# with the standard library's urllib, not requests, so requests (and the
+# three packages it drags in just to run) were pure dead weight in the
+# APK. Removed. certifi is kept: yt-dlp does use its CA bundle for SSL
+# verification, which matters since some Android devices ship an
+# outdated system cert store.
+requirements = hostpython3==3.11.8,python3==3.11.8,kivy==2.3.0,plyer,yt-dlp,certifi,https://github.com/MichaelStott/KivMob/archive/refs/heads/master.zip
 
 orientation = portrait
 fullscreen = 0

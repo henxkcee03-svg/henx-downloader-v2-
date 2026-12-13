@@ -8,7 +8,7 @@ package.domain = org.henx
 # ---- Source ----
 source.dir = .
 source.include_exts = py,png,jpg,kv,atlas
-version = 1.0
+version = 2.0
 
 # ---- Requirements ----
 # Trimmed to packages with reliable Android build recipes.
@@ -67,14 +67,27 @@ presplash.filename = %(source.dir)s/presplash.png
 android.presplash_color = #000000
 
 # ---- Android permissions ----
-# INTERNET: required to download
-# WRITE/READ_EXTERNAL_STORAGE: required to save files to /sdcard/Download
-# POST_NOTIFICATIONS added for the new notification feature. On Android
-# 13+ this permission must be explicitly granted at runtime, not just
-# declared here — the OS will prompt the person the first time a
-# notification tries to fire; if they deny it, notifications just won't
-# show (silently, by design — this won't crash anything).
-android.permissions = INTERNET,ACCESS_NETWORK_STATE,WRITE_EXTERNAL_STORAGE,READ_EXTERNAL_STORAGE,POST_NOTIFICATIONS,VIBRATE
+# INTERNET / ACCESS_NETWORK_STATE: download + online/Wi-Fi detection.
+# POST_NOTIFICATIONS: finish notifications. On Android 13+ main.py now asks
+#   for this at runtime (declaring it here is necessary but not sufficient).
+# VIBRATE: the "vibrate on finish" option.
+# WRITE_EXTERNAL_STORAGE: only used on Android 9 and below. From Android 10
+#   up, 2.0 saves through MediaStore (no storage permission needed), which is
+#   what fixes downloads failing to write into /sdcard/Download. The old
+#   READ_EXTERNAL_STORAGE permission was never needed and has been removed.
+android.permissions = INTERNET,ACCESS_NETWORK_STATE,WRITE_EXTERNAL_STORAGE,POST_NOTIFICATIONS,VIBRATE
+
+# ---- Optional: ffmpeg (MP3 audio + merged 1080p/4K video) ----
+# Without ffmpeg the app still works: audio saves as M4A and video uses
+# pre-merged files. With it, the "MP3" option and quality caps above 720p
+# work. Android 10+ only lets an app run executables from its native-library
+# folder, so ship a STATIC arm64 ffmpeg *binary* renamed libffmpeg.so:
+#   1. put it at libs/arm64-v8a/libffmpeg.so (next to this file)
+#   2. uncomment the line below
+#   3. the app finds it automatically at startup (see _find_ffmpeg in main.py)
+# This build can't verify the binary for you — if MP3 still falls back to
+# M4A after adding it, the file wasn't extracted to disk on that device.
+# android.add_libs_arm64_v8a = libs/arm64-v8a/libffmpeg.so
 
 # ---- Android build config ----
 android.api = 33
